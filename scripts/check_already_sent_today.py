@@ -68,9 +68,26 @@ def main() -> int:
         )
         return 1
 
-    today = datetime.now(TZ).date().isoformat()
+    now_tp = datetime.now(TZ)
+    today = now_tp.date().isoformat()
+    event_name = os.environ.get("GITHUB_EVENT_NAME", "").strip()
+    try:
+        earliest_hour = int(os.environ.get("EARLIEST_SEND_HOUR", "6") or "6")
+    except ValueError:
+        earliest_hour = 6
 
-    if force_type:
+    # Night guard: the GitHub `schedule` backup can be delayed by hours and slip
+    # past midnight Taipei, where the date-based dedup no longer protects us — it
+    # would then send the next day's message in the small hours (e.g. 01:00).
+    # The primary send (cron-job.org at 08:00) and manual tests are
+    # workflow_dispatch, so only guard delayed schedule runs before the morning.
+    if event_name == "schedule" and not force_type and now_tp.hour < earliest_hour:
+        send = False
+        print(
+            f"Schedule run at {now_tp:%H:%M} Taipei is before {earliest_hour:02d}:00 "
+            "— skipping off-hours backup (likely a scheduled run delayed past midnight)"
+        )
+    elif force_type:
         send = True
         print(f"force_message_type={force_type!r} — sending despite prior runs")
     else:
