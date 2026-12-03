@@ -71,6 +71,14 @@ TECH_KEYWORDS: list[str] = [
     "data visualization glowing technology",
 ]
 
+FINANCE_KEYWORDS: list[str] = [
+    "finance chart growth upward golden",
+    "coins stacked savings investment",
+    "stock market graph abstract",
+    "piggy bank savings bright",
+    "global economy money abstract",
+]
+
 MOOD_KEYWORDS: dict[str, str] = {
     "humor": "bright cheerful funny office coffee morning",
     "warm": "golden sunrise soft morning light peaceful scenic",
@@ -111,6 +119,10 @@ def build_search_query(
     if source == "tech":
         digest = int(hashlib.md5(message.encode()).hexdigest(), 16)
         return TECH_KEYWORDS[digest % len(TECH_KEYWORDS)]
+
+    if source == "finance":
+        digest = int(hashlib.md5(message.encode()).hexdigest(), 16)
+        return FINANCE_KEYWORDS[digest % len(FINANCE_KEYWORDS)]
 
     if mood and mood in MOOD_KEYWORDS:
         return MOOD_KEYWORDS[mood]

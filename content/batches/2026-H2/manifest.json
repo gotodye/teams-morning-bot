@@ -1,6 +1,6 @@
 {
   "period": "2026-H2",
-  "exported_on": "2026-11-11",
+  "exported_on": "2026-12-03",
   "source": "content_batch._write_batch_dir",
   "counts": {
     "management": 27,
@@ -8,6 +8,7 @@
     "static": 55,
     "articles": 27,
     "interactions": 14,
-    "tech": 24
+    "tech": 24,
+    "finance": 24
   }
 }
