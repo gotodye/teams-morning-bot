@@ -44,9 +44,10 @@ jobs:
         env:
           GITHUB_TOKEN: ${{ github.token }}
           FORCE_MESSAGE_TYPE: ${{ github.event.inputs.force_message_type || '' }}
-          # Night guard: skip a delayed `schedule` backup that fires before this
-          # Taipei hour (prevents off-hours/next-day sends like 01:00).
-          EARLIEST_SEND_HOUR: ${{ vars.EARLIEST_SEND_HOUR || '6' }}
+          # Morning guard: a delayed `schedule` backup that fires before this
+          # Taipei hour is skipped, so it can't pre-empt the 08:00 primary with
+          # an early send (seen at 01:09 and 06:32). Default 8 = the primary slot.
+          EARLIEST_SEND_HOUR: ${{ vars.EARLIEST_SEND_HOUR || '8' }}
         run: python3 scripts/check_already_sent_today.py
 
       - name: Set up Python
