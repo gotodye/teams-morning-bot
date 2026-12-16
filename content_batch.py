@@ -100,6 +100,18 @@ def _ensure_batch_on_disk(period: str) -> Path | None:
         return None
 
 
+def _latest_batch_before(period: str) -> Path | None:
+    """Most recent batch directory for an earlier period (e.g. 2026-H2 for 2027-H1)."""
+    if not BATCHES_DIR.is_dir():
+        return None
+    candidates = sorted(
+        d
+        for d in BATCHES_DIR.iterdir()
+        if d.is_dir() and (d / "manifest.json").is_file() and d.name < period
+    )
+    return candidates[-1] if candidates else None
+
+
 def load_batch(today: date) -> dict[str, Any]:
     """Load the content batch for today's calendar half-year."""
     period = half_year_key(today)
@@ -111,13 +123,13 @@ def load_batch(today: date) -> dict[str, Any]:
         if period == DEFAULT_BATCH_ID:
             _ensure_batch_on_disk(period)
             batch_dir = BATCHES_DIR / period
-        elif (BATCHES_DIR / DEFAULT_BATCH_ID).is_dir():
+        elif _latest_batch_before(period) is not None:
+            batch_dir = _latest_batch_before(period)
             logger.warning(
                 "Content batch %s not found — using %s until a new batch is added",
                 period,
-                DEFAULT_BATCH_ID,
+                batch_dir.name,
             )
-            batch_dir = BATCHES_DIR / DEFAULT_BATCH_ID
         else:
             _ensure_batch_on_disk(DEFAULT_BATCH_ID)
             batch_dir = BATCHES_DIR / DEFAULT_BATCH_ID
@@ -143,11 +155,21 @@ def load_batch(today: date) -> dict[str, Any]:
     manifest_path = batch_dir / "manifest.json"
     data["_meta"] = _load_json(manifest_path) if manifest_path.is_file() else {"period": period}
 
-    if not data.get("management"):
-        logger.warning("Batch %s is incomplete — merging legacy pools", batch_dir.name)
+    missing = [
+        key
+        for key in ("management", "philosophy", "static", "articles", "interactions", "tech")
+        if not data.get(key)
+    ]
+    if missing:
+        # e.g. falling back to 2026-H1, which predates tech.json
+        logger.warning(
+            "Batch %s is missing %s — filling from legacy pools",
+            batch_dir.name,
+            ", ".join(missing),
+        )
         legacy = _legacy_batch()
-        for key, value in legacy.items():
-            data.setdefault(key, value)
+        for key in missing:
+            data[key] = legacy[key]
 
     _batch_cache[period] = data
     logger.info(

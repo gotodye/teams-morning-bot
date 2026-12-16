@@ -1,0 +1,21 @@
+{
+  "period": "2027-H1",
+  "exported_on": "2026-12-16",
+  "source": "generate_half_year_batch.py: merged 2026-H1, 2026-H2",
+  "counts": {
+    "management": 56,
+    "philosophy": 41,
+    "static": 115,
+    "articles": 52,
+    "interactions": 28,
+    "tech": 24
+  },
+  "days_needed": {
+    "management": 24,
+    "philosophy": 7,
+    "static": 32,
+    "articles": 26,
+    "interactions": 11,
+    "tech": 18
+  }
+}
