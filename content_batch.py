@@ -155,19 +155,23 @@ def load_batch(today: date) -> dict[str, Any]:
     manifest_path = batch_dir / "manifest.json"
     data["_meta"] = _load_json(manifest_path) if manifest_path.is_file() else {"period": period}
 
+    # Backfill from the legacy pools any theme the chosen batch lacks — whether
+    # it fell back to an older batch (e.g. 2026-H1 predates tech.json) or it is a
+    # pre-built batch made before a newer theme existed (e.g. a 2027-H1 batch
+    # generated before finance.json). Derive the theme set from the legacy pools
+    # so a newly added category is covered automatically, not from a hardcoded
+    # list that would silently omit it and crash pick_<theme>().
+    legacy = _legacy_batch()
     missing = [
-        key
-        for key in ("management", "philosophy", "static", "articles", "interactions", "tech")
-        if not data.get(key)
+        key for key, value in legacy.items()
+        if key != "_meta" and value and not data.get(key)
     ]
     if missing:
-        # e.g. falling back to 2026-H1, which predates tech.json
         logger.warning(
             "Batch %s is missing %s — filling from legacy pools",
             batch_dir.name,
             ", ".join(missing),
         )
-        legacy = _legacy_batch()
         for key in missing:
             data[key] = legacy[key]
 
