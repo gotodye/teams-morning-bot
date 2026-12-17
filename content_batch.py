@@ -108,21 +108,30 @@ def load_batch(today: date) -> dict[str, Any]:
 
     batch_dir = BATCHES_DIR / period
     if not batch_dir.is_dir():
-        if period == DEFAULT_BATCH_ID:
-            _ensure_batch_on_disk(period)
-            batch_dir = BATCHES_DIR / period
-        elif (BATCHES_DIR / DEFAULT_BATCH_ID).is_dir():
+        # Unknown period (e.g. a new half-year rollover): reuse the NEWEST batch
+        # on disk rather than the oldest (DEFAULT_BATCH_ID). Older batches predate
+        # themes like tech/finance and lack their JSON files, which previously
+        # crashed pick_tech/pick_finance on 1 Jan. "YYYY-HN" sorts chronologically,
+        # so the last entry is the most recent. Any still-missing theme is then
+        # backfilled from the legacy pools below.
+        available = sorted(
+            d.name
+            for d in (BATCHES_DIR.iterdir() if BATCHES_DIR.is_dir() else [])
+            if d.is_dir() and (d / "manifest.json").is_file()
+        )
+        if available:
+            newest = available[-1]
             logger.warning(
-                "Content batch %s not found — using %s until a new batch is added",
+                "Content batch %s not found — using newest available (%s)",
                 period,
-                DEFAULT_BATCH_ID,
+                newest,
             )
-            batch_dir = BATCHES_DIR / DEFAULT_BATCH_ID
+            batch_dir = BATCHES_DIR / newest
         else:
             _ensure_batch_on_disk(DEFAULT_BATCH_ID)
             batch_dir = BATCHES_DIR / DEFAULT_BATCH_ID
             logger.warning(
-                "Content batch %s not found — bootstrapped and using %s",
+                "Content batch %s not found and none on disk — bootstrapped %s",
                 period,
                 DEFAULT_BATCH_ID,
             )
@@ -143,11 +152,21 @@ def load_batch(today: date) -> dict[str, Any]:
     manifest_path = batch_dir / "manifest.json"
     data["_meta"] = _load_json(manifest_path) if manifest_path.is_file() else {"period": period}
 
-    if not data.get("management"):
-        logger.warning("Batch %s is incomplete — merging legacy pools", batch_dir.name)
+    # Backfill any theme the chosen batch lacks (e.g. an older fallback batch
+    # with no tech/finance, or an incomplete batch) from the legacy pools, so a
+    # pick_<theme> never hits a missing key. Only runs when management is missing
+    # or we fell back to a different period's batch, to avoid per-load overhead.
+    used_fallback = batch_dir.name != period
+    if not data.get("management") or used_fallback:
         legacy = _legacy_batch()
         for key, value in legacy.items():
-            data.setdefault(key, value)
+            if key != "_meta" and not data.get(key):
+                data[key] = value
+                logger.warning(
+                    "Batch %s missing '%s' — filled from legacy pool",
+                    batch_dir.name,
+                    key,
+                )
 
     _batch_cache[period] = data
     logger.info(
