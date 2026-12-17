@@ -24,6 +24,7 @@ from content_batch import (
     pick_philosophy as batch_pick_philosophy,
     pick_static as batch_pick_static,
     pick_tech as batch_pick_tech,
+    pick_finance as batch_pick_finance,
 )
 from messages import (
     build_card_subtitle,
@@ -148,6 +149,18 @@ def get_tech_day_in_week(today: date) -> date | None:
     return _pick_week_slot(today, "tech", excluded)
 
 
+def get_finance_day_in_week(today: date) -> date | None:
+    """Pick one workday per week for the finance tidbit (財經新知) slot."""
+    excluded = _management_days_in_week(today)
+    article_day = _pick_week_slot(today, "article", excluded)
+    if article_day:
+        excluded.add(article_day)
+    tech_day = _pick_week_slot(today, "tech", excluded)
+    if tech_day:
+        excluded.add(tech_day)
+    return _pick_week_slot(today, "finance", excluded)
+
+
 def _pick_week_slot(today: date, slot: str, excluded: set[date]) -> date | None:
     candidates = [d for d in get_week_workdays(today) if d not in excluded]
     if not candidates:
@@ -196,6 +209,11 @@ def get_tech_day_in_biweek(today: date) -> date | None:
     return _pick_biweek_slot(today, "tech", set())
 
 
+def get_finance_day_in_biweek(today: date) -> date | None:
+    """Pick one workday per biweek for the finance tidbit (財經新知) slot."""
+    return _pick_biweek_slot(today, "finance", set())
+
+
 def get_philosophy_day_in_biweek(today: date) -> date | None:
     """Pick one workday per biweek for philosopher quotes."""
     excluded: set[date] = set()
@@ -225,7 +243,7 @@ def should_use_tech(today: date) -> bool:
     forced = os.environ.get("FORCE_MESSAGE_TYPE", "").lower()
     if forced in ("tech", "ai"):  # "ai" kept as a backward-compatible alias
         return True
-    if forced in ("static", "management", "philosophy", "article", "interaction"):
+    if forced in ("finance", "static", "management", "philosophy", "article", "interaction"):
         return False
 
     mode = os.environ.get("MESSAGE_MODE", "mixed").lower()
@@ -248,12 +266,38 @@ def should_use_tech(today: date) -> bool:
     return tech_day == today
 
 
+def should_use_finance(today: date) -> bool:
+    """
+    判斷今天是否發送「財經新知」(curated 中英雙語,每週一個工作日)。
+    可透過環境變數調整或強制指定。
+    """
+    forced = os.environ.get("FORCE_MESSAGE_TYPE", "").lower()
+    if forced == "finance":
+        return True
+    if forced in ("tech", "ai", "static", "management", "philosophy", "article", "interaction"):
+        return False
+
+    mode = os.environ.get("MESSAGE_MODE", "mixed").lower()
+    if mode == "static":
+        return False
+    if mode == "finance":
+        return True
+
+    strategy = os.environ.get("FINANCE_SCHEDULE_STRATEGY", "weekly").lower()
+    if strategy == "biweekly":
+        finance_day = get_finance_day_in_biweek(today)
+        return finance_day == today
+
+    finance_day = get_finance_day_in_week(today)
+    return finance_day == today
+
+
 def is_article_insight_day(today: date) -> bool:
     """Once per week: famous article summary with link."""
     forced = os.environ.get("FORCE_MESSAGE_TYPE", "").lower()
     if forced == "article":
         return True
-    if forced in ("tech", "ai", "static", "management", "philosophy", "interaction"):
+    if forced in ("tech", "finance", "ai", "static", "management", "philosophy", "interaction"):
         return False
 
     article_day = get_article_day_in_week(today)
@@ -265,7 +309,7 @@ def is_interaction_day(today: date) -> bool:
     forced = os.environ.get("FORCE_MESSAGE_TYPE", "").lower()
     if forced == "interaction":
         return True
-    if forced in ("tech", "ai", "static", "management", "philosophy", "article"):
+    if forced in ("tech", "finance", "ai", "static", "management", "philosophy", "article"):
         return False
 
     interaction_day = get_interaction_day_in_biweek(today)
@@ -277,7 +321,7 @@ def is_management_quote_day(today: date) -> bool:
     forced = os.environ.get("FORCE_MESSAGE_TYPE", "").lower()
     if forced == "management":
         return True
-    if forced in ("tech", "ai", "static", "philosophy", "article", "interaction"):
+    if forced in ("tech", "finance", "ai", "static", "philosophy", "article", "interaction"):
         return False
 
     mgmt_weekday = int(
@@ -291,7 +335,7 @@ def is_philosophy_quote_day(today: date) -> bool:
     forced = os.environ.get("FORCE_MESSAGE_TYPE", "").lower()
     if forced == "philosophy":
         return True
-    if forced in ("tech", "ai", "static", "management", "article", "interaction"):
+    if forced in ("tech", "finance", "ai", "static", "management", "article", "interaction"):
         return False
 
     philosophy_day = get_philosophy_day_in_biweek(today)
@@ -316,6 +360,8 @@ def resolve_message_source(today: date) -> str | None:
         return "interaction"
     if should_use_tech(today):
         return "tech"
+    if should_use_finance(today):
+        return "finance"
     return "static"
 
 
@@ -351,7 +397,7 @@ def _image_meta_from_pick(pick: StaticPick) -> dict[str, str]:
 def build_message(today: date) -> tuple[str, str, dict[str, str]]:
     """
     Build today's message. Returns (message, source, image_meta).
-    Sources: management | article | philosophy | interaction | tech | static
+    Sources: management | article | philosophy | interaction | tech | finance | static
     """
     if is_management_quote_day(today):
         logger.info("Management quote day — famous leader quote")
@@ -377,6 +423,10 @@ def build_message(today: date) -> tuple[str, str, dict[str, str]]:
         logger.info("Tech tidbit day — curated 科技新知")
         return pick_tech_tidbit(today), "tech", {}
 
+    if should_use_finance(today):
+        logger.info("Finance tidbit day — curated 財經新知")
+        return pick_finance_tidbit(today), "finance", {}
+
     logger.info("Static creative message (B+) [%s]", half_year_key(today))
     return _static_fallback(today)
 
@@ -384,6 +434,11 @@ def build_message(today: date) -> tuple[str, str, dict[str, str]]:
 def pick_tech_tidbit(today: date) -> str:
     """Weekly tech knowledge (科技新知) — curated bilingual pool, no LLM call."""
     return batch_pick_tech(today)
+
+
+def pick_finance_tidbit(today: date) -> str:
+    """Weekly finance knowledge (財經新知) — curated bilingual pool, no LLM call."""
+    return batch_pick_finance(today)
 
 
 def _call_openai(prompt: str) -> str:
@@ -670,6 +725,7 @@ def _build_teams_payload(
     theme_colors = {
         "static": "0078D4",
         "tech": "008575",
+        "finance": "B8860B",
         "management": "C19A6B",
         "philosophy": "2D6A4F",
         "article": "E85D04",
