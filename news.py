@@ -5,6 +5,7 @@ from __future__ import annotations
 import logging
 import os
 import re
+import time as _wall_time  # avoid clashing with datetime.time imported below
 from dataclasses import dataclass
 from datetime import date, datetime, time, timedelta
 from email.utils import parsedate_to_datetime
@@ -185,12 +186,39 @@ def _titles_match(a: str, b: str) -> bool:
     return overlap >= min(3, max(2, min(len(tokens_a), len(tokens_b)) // 2))
 
 
+# Google News rate-limits bursts of RSS requests (HTTP 429) from a shared IP
+# such as a GitHub Actions runner. A browser-like User-Agent, a short gap
+# between feeds, and a single backoff retry on 429 keep the news appendix
+# working instead of silently dropping every feed.
+_USER_AGENT = (
+    "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 "
+    "(KHTML, like Gecko) Chrome/125.0.0.0 Safari/537.36"
+)
+_FETCH_HEADERS = {
+    "User-Agent": _USER_AGENT,
+    "Accept": "application/rss+xml, application/xml;q=0.9, */*;q=0.8",
+}
+
+
+def _fetch_delay_seconds() -> float:
+    try:
+        return max(0.0, float(os.environ.get("NEWS_FETCH_DELAY", "1.5")))
+    except ValueError:
+        return 1.5
+
+
 def _fetch_rss(url: str, source: str, region: str) -> list[NewsItem]:
-    response = requests.get(
-        url,
-        timeout=15,
-        headers={"User-Agent": "teams-morning-bot/1.0"},
-    )
+    max_attempts = 2
+    response = None
+    for attempt in range(1, max_attempts + 1):
+        response = requests.get(url, timeout=15, headers=_FETCH_HEADERS)
+        if response.status_code == 429 and attempt < max_attempts:
+            retry_after = (response.headers.get("Retry-After") or "").strip()
+            wait = float(retry_after) if retry_after.isdigit() else 5.0 * attempt
+            logger.info("Rate limited (429) on %s — retrying in %.0fs", source, wait)
+            _wall_time.sleep(wait)
+            continue
+        break
     response.raise_for_status()
     root = ElementTree.fromstring(response.content)
     channel = root.find("channel")
@@ -217,22 +245,23 @@ def _fetch_rss(url: str, source: str, region: str) -> list[NewsItem]:
 
 
 def _fetch_all_items() -> list[NewsItem]:
-    items: list[NewsItem] = []
-    for region, feed_url in REGION_FEEDS.items():
-        try:
-            fetched = _fetch_rss(feed_url, f"Google News {REGION_LABELS[region]}", region)
-            items.extend(fetched)
-            logger.info("Fetched %s regional headlines from %s", len(fetched), region)
-        except Exception:
-            logger.warning("Failed to fetch Google News feed for %s", region, exc_info=True)
+    feeds: list[tuple[str, str, str]] = [
+        (f"Google News {REGION_LABELS[region]}", feed_url, region)
+        for region, feed_url in REGION_FEEDS.items()
+    ]
+    feeds += [(source, feed_url, "GLOBAL") for source, feed_url in GLOBAL_FEEDS.items()]
 
-    for source, feed_url in GLOBAL_FEEDS.items():
+    delay = _fetch_delay_seconds()
+    items: list[NewsItem] = []
+    for index, (source, feed_url, region) in enumerate(feeds):
+        if index and delay:
+            _wall_time.sleep(delay)  # space out requests so Google News doesn't 429
         try:
-            fetched = _fetch_rss(feed_url, source, "GLOBAL")
+            fetched = _fetch_rss(feed_url, source, region)
             items.extend(fetched)
             logger.info("Fetched %s headlines from %s", len(fetched), source)
         except Exception:
-            logger.warning("Failed to fetch global feed %s", source, exc_info=True)
+            logger.warning("Failed to fetch feed %s", source, exc_info=True)
 
     return items
 
